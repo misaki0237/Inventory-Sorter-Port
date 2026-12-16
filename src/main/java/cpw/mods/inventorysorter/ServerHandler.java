@@ -19,29 +19,50 @@
 package cpw.mods.inventorysorter;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraftforge.network.NetworkEvent;
-import org.apache.logging.log4j.*;
 
 import java.util.function.Supplier;
 
-/**
- * Created by cpw on 08/01/16.
- */
+
+
+
 public class ServerHandler
 {
     static boolean onMessage(Network.ActionMessage message, Supplier<NetworkEvent.Context> ctx)
     {
         final ServerPlayer sender = ctx.get().getSender();
-        if (sender != null) {
-            ctx.get().enqueueWork(() -> {
-                InventorySorter.LOGGER.log(Level.DEBUG, "Got action {} slot {}", message.action, message.slotIndex);
-                Slot slot = sender.containerMenu.getSlot(message.slotIndex);
-                message.action.execute(new ContainerContext(slot, sender));
-            });
-            return true;
-        } else {
+        if (sender == null) {
             return false;
         }
+
+        
+        
+        
+        ctx.get().enqueueWork(() -> {
+            try {
+                final AbstractContainerMenu menu = sender.containerMenu;
+                final int slotIndex = message.slotIndex;
+                if (slotIndex < 0 || slotIndex >= menu.slots.size()) {
+                    InventorySorter.LOGGER.warn("Ignoring inventory sort request with invalid slot index {} (menu has {} slots) from {}",
+                            slotIndex, menu.slots.size(), sender.getGameProfile().getName());
+                    return;
+                }
+
+                final Slot slot = menu.getSlot(slotIndex);
+                final ContainerContext context = new ContainerContext(slot, sender);
+                if (message.transferMode != 0) {
+                    TransferHandler.move(context, message.transferMode);
+                } else {
+                    message.action.execute(context);
+                }
+            } catch (Exception e) {
+                
+                InventorySorter.LOGGER.error("Failed to execute inventory sorter action {} for {}",
+                        message.action, sender.getGameProfile().getName(), e);
+            }
+        });
+        return true;
     }
 }

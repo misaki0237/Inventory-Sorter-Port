@@ -26,8 +26,9 @@ import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.registries.ForgeRegistries;
-import org.apache.logging.log4j.*;
 
 import java.util.Iterator;
 import java.util.function.*;
@@ -37,9 +38,9 @@ import net.minecraft.world.item.ItemStack;
 
 import static cpw.mods.inventorysorter.Config.ClientConfig.SortOrder.CREATIVE;
 
-/**
- * @author cpw
- */
+
+
+
 public enum SortingHandler implements Consumer<ContainerContext>
 {
     INSTANCE;
@@ -47,21 +48,25 @@ public enum SortingHandler implements Consumer<ContainerContext>
     public void accept(ContainerContext context)
     {
         if (context == null) throw new NullPointerException("WHUT");
-        // Ignore if we can't find ourselves in the slot set
+        
         if (context.slotMapping == null) return;
-        // Skip sorting if the target is the hotbar and excludeHotbar is enabled
+        
         if (Config.ClientConfig.CONFIG.excludeHotbar.get() && context.slotMapping.inv == ContainerContext.PLAYER_HOTBAR) {
-            InventorySorter.INSTANCE.debugLog("Hotbar sorting skipped due to excludeHotbar config", ()->new String[0]);
             return;
         }
 
-        // Creative tabs are only populated when the creative menu is opened for the first time
-        // so we should populate them manually for it to work in the survival mode
+        
+        
         if (Config.ClientConfig.CONFIG.sortOrder.get() == CREATIVE && !CreativeModeTabs.tabs().get(0).hasAnyItems()) {
-            LocalPlayer player = Minecraft.getInstance().player;
-            if (player == null) return;
-            CreativeModeTabs.tryRebuildTabContents(player.connection.enabledFeatures(), true,
-                    player.clientLevel.registryAccess());
+            
+            
+            
+            if (FMLEnvironment.dist == Dist.CLIENT) {
+                LocalPlayer player = Minecraft.getInstance().player;
+                if (player == null) return;
+                CreativeModeTabs.tryRebuildTabContents(player.connection.enabledFeatures(), true,
+                        player.clientLevel.registryAccess());
+            }
         }
         final Multiset<ItemStackHolder> itemcounts = InventoryHandler.INSTANCE.getInventoryContent(context);
 
@@ -76,11 +81,9 @@ public enum SortingHandler implements Consumer<ContainerContext>
         final ResourceLocation containerTypeName = lookupContainerTypeName(context.slotMapping.container);
         InventorySorter.INSTANCE.lastContainerType = containerTypeName;
         if (InventorySorter.INSTANCE.isContainerBlacklisted(containerTypeName)) {
-            InventorySorter.INSTANCE.debugLog("Container {} blacklisted", ()->new String[] {containerTypeName.toString()});
             return;
         }
 
-        InventorySorter.INSTANCE.debugLog("Container \"{}\" being sorted", ()->new String[] {containerTypeName.toString()});
         final Iterator<Multiset.Entry<ItemStackHolder>> itemsIterator;
         try
         {
@@ -108,7 +111,6 @@ public enum SortingHandler implements Consumer<ContainerContext>
 
             final Slot slot = context.player.containerMenu.getSlot(i);
             if (!slot.mayPickup(context.player) && slot.hasItem()) {
-                InventorySorter.LOGGER.log(Level.DEBUG, "Slot {} of container {} disallows canTakeStack", () -> slot.index, () -> containerTypeName);
                 slotBuffer[i] = slot.getItem();
                 continue;
             }
@@ -121,9 +123,7 @@ public enum SortingHandler implements Consumer<ContainerContext>
             }
 
             if (!target.isEmpty()) {
-                if (!slot.mayPlace(target)) { // The item isn't valid for this slot
-                    final ItemStack trg = target;
-                    InventorySorter.LOGGER.log(Level.DEBUG, "Item {} is not valid in slot {} of container {}", () -> trg, () -> slot.index, () -> containerTypeName);
+                if (!slot.mayPlace(target)) {
                     continue;
                 }
 
@@ -138,7 +138,6 @@ public enum SortingHandler implements Consumer<ContainerContext>
         }
         if (stackHolder != null)
         {
-            InventorySorter.LOGGER.log(Level.INFO, "Some items were about to be deleted, sorting canceled");
             return;
         }
         for (int i = slotLow; i < slotHigh; i++)

@@ -25,9 +25,9 @@ import net.minecraftforge.network.simple.*;
 
 import java.util.Objects;
 
-/**
- * Created by cpw on 08/01/16.
- */
+
+
+
 public final class Network {
     private static final ResourceLocation invsorter = new ResourceLocation("inventorysorter", "net");
 
@@ -38,23 +38,30 @@ public final class Network {
     public static class ActionMessage {
         Action action;
         int slotIndex;
+        int transferMode;
 
-        ActionMessage(Action action, int slotIndex) {
+        ActionMessage(Action action, int slotIndex, int transferMode) {
             this.action = action;
             this.slotIndex = slotIndex;
+            this.transferMode = transferMode;
         }
 
         public static ActionMessage fromActionAndSlot(Action action, int slotIndex) {
-            return new ActionMessage(action, slotIndex);
+            return new ActionMessage(action, slotIndex, 0);
+        }
+
+        public static ActionMessage fromActionAndSlot(Action action, int slotIndex, int transferMode) {
+            return new ActionMessage(action, slotIndex, transferMode);
         }
 
         static ActionMessage fromBytes(ByteBuf buf) {
-            return new ActionMessage(Action.values()[buf.readByte()], buf.readInt());
+            return new ActionMessage(Action.values()[buf.readByte()], buf.readInt(), buf.readUnsignedByte());
         }
 
         void toBytes(ByteBuf buf) {
             buf.writeByte(action.ordinal());
             buf.writeInt(slotIndex);
+            buf.writeByte(transferMode);
         }
     }
 
@@ -63,9 +70,9 @@ public final class Network {
 
     static {
         channel = NetworkRegistry.ChannelBuilder.named(invsorter)
-                .clientAcceptedVersions(s -> Objects.equals(s, "1"))
-                .serverAcceptedVersions(s -> Objects.equals(s, "1"))
-                .networkProtocolVersion(() -> "1")
+                .clientAcceptedVersions(s -> Objects.equals(s, "3"))
+                .serverAcceptedVersions(s -> Objects.equals(s, "3"))
+                .networkProtocolVersion(() -> "3")
                 .simpleChannel();
 
         channel.messageBuilder(ActionMessage.class, 1)

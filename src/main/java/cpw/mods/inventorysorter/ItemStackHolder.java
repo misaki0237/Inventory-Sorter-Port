@@ -20,9 +20,9 @@ package cpw.mods.inventorysorter;
 
 import net.minecraft.world.item.ItemStack;
 
-/**
- * Created by cpw on 08/01/16.
- */
+
+
+
 public class ItemStackHolder
 {
     public final ItemStack itemStack;

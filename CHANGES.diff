@@ -1,0 +1,462 @@
+--- a/build.gradle
++++ b/build.gradle
+@@ -25,7 +25,7 @@
+ apply plugin: 'net.minecraftforge.gradle'
+ apply plugin: 'idea'
+ apply plugin: 'maven-publish'
+-apply from: 'https://raw.githubusercontent.com/SizableShrimp/Forge-Class-Remapper/main/classremapper.gradle'
++apply from: 'gradle/classremapper.gradle'
+ 
+ group = 'cpw.mods'
+ archivesBaseName = 'inventorysorter'
+new file: gradle/classremapper.gradle
+--- a/src/main/java/cpw/mods/inventorysorter/ContainerContext.java
++++ b/src/main/java/cpw/mods/inventorysorter/ContainerContext.java
+@@ -64,46 +64,51 @@
+         if (mapping.containsKey(playerEntity.getInventory())) {
+             final InventoryHandler.InventoryMapping playerMapping = mapping.remove(playerEntity.getInventory());
+             if (slotTarget == playerMapping) slotTarget = null;
+-            int mainStart = 9;
+-            int mainEnd = 36;
+-            int offhandStart = 40;
++            final int mainStart = 9;
++            final int mainEnd = 36;
++            final int offhandStart = 40;
+ 
+-            InventoryHandler.InventoryMapping hotbarMapping = new InventoryHandler.InventoryMapping(PLAYER_HOTBAR, openContainer, playerEntity.getInventory(), openContainer.getSlot(0));
+-            InventoryHandler.InventoryMapping mainMapping = new InventoryHandler.InventoryMapping(PLAYER_MAIN, openContainer, playerEntity.getInventory(), openContainer.getSlot(mainStart));
+-            InventoryHandler.InventoryMapping offhandMapping = new InventoryHandler.InventoryMapping(PLAYER_OFFHAND, openContainer, playerEntity.getInventory(), openContainer.getSlot(offhandStart));
+-            InventoryHandler.InventoryMapping inventoryMapping;
+-            for (int i = playerMapping.begin; i<=playerMapping.end; i++)
+-            {
+-                Slot s = openContainer.getSlot(i);
+-                if (s.getSlotIndex() < mainStart && s.container == playerEntity.getInventory())
+-                {
+-                    hotbarMapping.begin = Math.min(s.index, hotbarMapping.begin);
+-                    hotbarMapping.end = Math.max(s.index, hotbarMapping.end);
+-                    mapping.put(PLAYER_HOTBAR, hotbarMapping);
+-                    inventoryMapping = hotbarMapping;
++            InventoryHandler.InventoryMapping hotbarMapping = null;
++            InventoryHandler.InventoryMapping mainMapping = null;
++            InventoryHandler.InventoryMapping offhandMapping = null;
++
++            // Resolve the hotbar / main / offhand anchor slots from the menu's actual slot
++            // list instead of using fixed menu indices. Menus such as the furnace, anvil,
++            // enchanting table and beacon have fewer than 41 slots, so the old
++            // openContainer.getSlot(40) call threw IndexOutOfBoundsException there.
++            for (int i = playerMapping.begin; i <= playerMapping.end; i++) {
++                final Slot s = openContainer.getSlot(i);
++                if (s.container != playerEntity.getInventory()) continue;
++
++                final InventoryHandler.InventoryMapping target;
++                final int slotIndex = s.getSlotIndex();
++                if (slotIndex < mainStart) {
++                    if (hotbarMapping == null) {
++                        hotbarMapping = new InventoryHandler.InventoryMapping(PLAYER_HOTBAR, openContainer, playerEntity.getInventory(), s);
++                        mapping.put(PLAYER_HOTBAR, hotbarMapping);
++                    }
++                    target = hotbarMapping;
++                } else if (slotIndex < mainEnd) {
++                    if (mainMapping == null) {
++                        mainMapping = new InventoryHandler.InventoryMapping(PLAYER_MAIN, openContainer, playerEntity.getInventory(), s);
++                        mapping.put(PLAYER_MAIN, mainMapping);
++                    }
++                    target = mainMapping;
++                } else if (slotIndex >= offhandStart) {
++                    if (offhandMapping == null) {
++                        offhandMapping = new InventoryHandler.InventoryMapping(PLAYER_OFFHAND, openContainer, playerEntity.getInventory(), s);
++                        mapping.put(PLAYER_OFFHAND, offhandMapping);
++                    }
++                    target = offhandMapping;
++                } else {
++                    // Armor slots (36-39) are not part of the sortable player inventory.
++                    if (s == slot) slotTarget = null;
++                    continue;
+                 }
+-                else if (s.getSlotIndex() < mainEnd && s.container == playerEntity.getInventory())
+-                {
+-                    mainMapping.begin = Math.min(s.index, mainMapping.begin);
+-                    mainMapping.end = Math.max(s.index, mainMapping.end);
+-                    mapping.put(PLAYER_MAIN, mainMapping);
+-                    inventoryMapping = mainMapping;
+-                }
+-                else if (s.getSlotIndex() >= offhandStart && s.container == playerEntity.getInventory())
+-                {
+-                    offhandMapping.begin = Math.min(s.index, offhandMapping.begin);
+-                    offhandMapping.end = Math.max(s.index, offhandMapping.end);
+-                    mapping.put(PLAYER_OFFHAND, offhandMapping);
+-                    inventoryMapping = offhandMapping;
+-                }
+-                else
+-                {
+-                    inventoryMapping = null;
+-                }
+-                if (s == slot)
+-                {
+-                    slotTarget = inventoryMapping;
+-                }
++
++                target.begin = Math.min(s.index, target.begin);
++                target.end = Math.max(s.index, target.end);
++                if (s == slot) slotTarget = target;
+             }
+         }
+         for (Map.Entry<Container, InventoryHandler.InventoryMapping> map : Sets.newLinkedHashSet(mapping.entrySet()))
+--- a/src/main/java/cpw/mods/inventorysorter/ServerHandler.java
++++ b/src/main/java/cpw/mods/inventorysorter/ServerHandler.java
+@@ -19,6 +19,7 @@
+ package cpw.mods.inventorysorter;
+ 
+ import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.inventory.AbstractContainerMenu;
+ import net.minecraft.world.inventory.Slot;
+ import net.minecraftforge.network.NetworkEvent;
+ import org.apache.logging.log4j.*;
+@@ -33,15 +34,32 @@
+     static boolean onMessage(Network.ActionMessage message, Supplier<NetworkEvent.Context> ctx)
+     {
+         final ServerPlayer sender = ctx.get().getSender();
+-        if (sender != null) {
+-            ctx.get().enqueueWork(() -> {
+-                InventorySorter.LOGGER.log(Level.DEBUG, "Got action {} slot {}", message.action, message.slotIndex);
+-                Slot slot = sender.containerMenu.getSlot(message.slotIndex);
+-                message.action.execute(new ContainerContext(slot, sender));
+-            });
+-            return true;
+-        } else {
++        if (sender == null) {
+             return false;
+         }
++
++        // Everything is validated on the server thread: reading sender.containerMenu from
++        // the netty thread would race with the server, and a malicious/desynced client can
++        // otherwise send any slot index and make getSlot() throw on the main thread.
++        ctx.get().enqueueWork(() -> {
++            try {
++                final AbstractContainerMenu menu = sender.containerMenu;
++                final int slotIndex = message.slotIndex;
++                if (slotIndex < 0 || slotIndex >= menu.slots.size()) {
++                    InventorySorter.LOGGER.warn("Ignoring inventory sort request with invalid slot index {} (menu has {} slots) from {}",
++                            slotIndex, menu.slots.size(), sender.getGameProfile().getName());
++                    return;
++                }
++
++                final Slot slot = menu.getSlot(slotIndex);
++                InventorySorter.LOGGER.log(Level.DEBUG, "Got action {} slot {}", message.action, slotIndex);
++                message.action.execute(new ContainerContext(slot, sender));
++            } catch (Exception e) {
++                // Never let a single malformed/unsupported sort request take down the server tick.
++                InventorySorter.LOGGER.error("Failed to execute inventory sorter action {} for {}",
++                        message.action, sender.getGameProfile().getName(), e);
++            }
++        });
++        return true;
+     }
+ }
+--- a/src/main/java/cpw/mods/inventorysorter/SortingHandler.java
++++ b/src/main/java/cpw/mods/inventorysorter/SortingHandler.java
+@@ -26,6 +26,8 @@
+ import net.minecraft.world.inventory.Slot;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.item.CreativeModeTabs;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.fml.loading.FMLEnvironment;
+ import net.minecraftforge.registries.ForgeRegistries;
+ import org.apache.logging.log4j.*;
+ 
+@@ -58,10 +60,15 @@
+         // Creative tabs are only populated when the creative menu is opened for the first time
+         // so we should populate them manually for it to work in the survival mode
+         if (Config.ClientConfig.CONFIG.sortOrder.get() == CREATIVE && !CreativeModeTabs.tabs().get(0).hasAnyItems()) {
+-            LocalPlayer player = Minecraft.getInstance().player;
+-            if (player == null) return;
+-            CreativeModeTabs.tryRebuildTabContents(player.connection.enabledFeatures(), true,
+-                    player.clientLevel.registryAccess());
++            // This branch touches client-only classes (Minecraft/LocalPlayer). Sorting runs on
++            // the server as well, so guard it: on a dedicated server loading these classes
++            // would throw NoClassDefFoundError.
++            if (FMLEnvironment.dist == Dist.CLIENT) {
++                LocalPlayer player = Minecraft.getInstance().player;
++                if (player == null) return;
++                CreativeModeTabs.tryRebuildTabContents(player.connection.enabledFeatures(), true,
++                        player.clientLevel.registryAccess());
++            }
+         }
+         final Multiset<ItemStackHolder> itemcounts = InventoryHandler.INSTANCE.getInventoryContent(context);
+ 
+--- a/src/main/java/cpw/mods/inventorysorter/client/ScreenEventHandler.java
++++ b/src/main/java/cpw/mods/inventorysorter/client/ScreenEventHandler.java
+@@ -7,15 +7,27 @@
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.gui.screens.Screen;
+ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
++import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+-import net.minecraft.world.inventory.AbstractContainerMenu;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.player.Inventory;
+ import net.minecraft.world.inventory.Slot;
+-import net.minecraft.world.entity.player.Inventory;
+ import net.minecraftforge.api.distmarker.Dist;
+ import net.minecraftforge.client.event.ScreenEvent;
+ import net.minecraftforge.eventbus.api.SubscribeEvent;
+ import net.minecraftforge.fml.common.Mod;
+ 
++/**
++ * Adds the small "sort" icon buttons to container screens.
++ *
++ * <p>Layout rules (all buttons are 10x10 and are positioned just outside the
++ * right edge of the GUI, so they never swallow clicks meant for a slot):</p>
++ * <ul>
++ *   <li>player inventory screen: one button aligned with the main inventory rows;</li>
++ *   <li>container screens: one button at the top (sort the container), plus one
++ *       button aligned with the player inventory rows (sort the player inventory).</li>
++ * </ul>
++ */
+ @Mod.EventBusSubscriber(modid = InventorySorter.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
+ public class ScreenEventHandler {
+ 
+@@ -23,76 +35,70 @@
+ 
+     @SubscribeEvent
+     public static void onScreenInit(ScreenEvent.Init.Post event) {
+-        Screen screen = event.getScreen();
++        final Screen screen = event.getScreen();
+ 
+         if (!Config.ClientConfig.CONFIG.showSortButton.get()) return;
++        // The creative inventory screen is a client-side virtual menu: the server still
++        // has the regular InventoryMenu open, so the slot indices would not match.
++        if (screen instanceof CreativeModeInventoryScreen) return;
+         if (!(screen instanceof AbstractContainerScreen<?> containerScreen)) return;
+ 
+         if (screen instanceof InventoryScreen) {
+-            // 场景1：纯玩家背包界面 —— 一个整理背包的按钮
+-            addPlayerInventoryButton(event, containerScreen);
++            final Slot playerSlot = findFirstPlayerSlot(containerScreen);
++            if (playerSlot != null) {
++                addSortButton(event, containerScreen, buttonX(containerScreen),
++                        playerButtonY(containerScreen, playerSlot), playerSlot.index);
++            }
+         } else {
+-            // 场景2：容器界面（箱子等）—— 整理容器 + 整理背包区 两个按钮
+-            addContainerButton(event, containerScreen);
+-            addPlayerInventoryInContainerButton(event, containerScreen);
++            final int containerSlot = findFirstContainerSlotIndex(containerScreen);
++            if (containerSlot >= 0) {
++                addSortButton(event, containerScreen, buttonX(containerScreen),
++                        containerButtonY(containerScreen), containerSlot);
++            }
++
++            final Slot playerSlot = findFirstPlayerSlot(containerScreen);
++            if (playerSlot != null) {
++                addSortButton(event, containerScreen, buttonX(containerScreen),
++                        playerButtonY(containerScreen, playerSlot), playerSlot.index);
++            }
+         }
+     }
+ 
+-    private static void addPlayerInventoryButton(ScreenEvent.Init.Post event, AbstractContainerScreen<?> screen) {
+-        Slot anchor = findFirstPlayerSlot(screen);
+-        int x, y;
+-        if (anchor != null) {
+-            x = screen.getGuiLeft() + anchor.x + 18;
+-            y = screen.getGuiTop() + anchor.y - 2;
+-        } else {
+-            x = screen.getGuiLeft() + screen.getXSize() - 18;
+-            y = screen.getGuiTop() + 5;
+-        }
++    /**
++     * All buttons are placed just outside the right edge of the GUI. Container
++     * screens are as narrow as 176px and every spare pixel inside the frame is
++     * already used by slots (or by the title), so putting them outside is the
++     * only position that is guaranteed not to swallow clicks meant for a slot.
++     */
++    private static int buttonX(AbstractContainerScreen<?> screen) {
++        return screen.getGuiLeft() + screen.getXSize() + 4;
++    }
+ 
+-        event.addListener(new SortButton(x, y, btn -> {
+-            if (Minecraft.getInstance().player != null) {
+-                Network.channel.sendToServer(
+-                        Network.ActionMessage.fromActionAndSlot(Action.SORT, findFirstPlayerSlotIndex(screen))
+-                );
++    /** Top of the GUI, next to the container title. */
++    private static int containerButtonY(AbstractContainerScreen<?> screen) {
++        return screen.getGuiTop() + 5;
++    }
++
++    /** Vertically aligned with the first row of the player's main inventory. */
++    private static int playerButtonY(AbstractContainerScreen<?> screen, Slot playerSlot) {
++        return screen.getGuiTop() + playerSlot.y - 2;
++    }
++
++    private static void addSortButton(ScreenEvent.Init.Post event, AbstractContainerScreen<?> screen,
++                                      int x, int y, int slotIndex) {
++        final Minecraft minecraft = Minecraft.getInstance();
++        final int clampedX = Mth.clamp(x, 0, Math.max(0, screen.width - SortButton.SIZE));
++        final int clampedY = Mth.clamp(y, 0, Math.max(0, screen.height - SortButton.SIZE));
++
++        event.addListener(new SortButton(clampedX, clampedY, button -> {
++            if (minecraft.player != null) {
++                Network.channel.sendToServer(Network.ActionMessage.fromActionAndSlot(Action.SORT, slotIndex));
+             }
+         }));
+     }
+ 
+-    private static void addContainerButton(ScreenEvent.Init.Post event, AbstractContainerScreen<?> screen) {
+-        int x = screen.getGuiLeft() + screen.getXSize() - 18;
+-        int y = screen.getGuiTop() + 5;
+-
+-        event.addListener(new SortButton(x, y, btn -> {
+-            if (Minecraft.getInstance().player != null) {
+-                Network.channel.sendToServer(
+-                        Network.ActionMessage.fromActionAndSlot(Action.SORT, findFirstContainerSlotIndex(screen))
+-                );
+-            }
+-        }));
+-    }
+-
+-    private static void addPlayerInventoryInContainerButton(ScreenEvent.Init.Post event, AbstractContainerScreen<?> screen) {
+-        Slot anchor = findFirstPlayerSlot(screen);
+-        if (anchor == null) return;
+-
+-        int x = screen.getGuiLeft() + anchor.x + 18;
+-        int y = screen.getGuiTop() + anchor.y - 2;
+-
+-        event.addListener(new SortButton(x, y, btn -> {
+-            if (Minecraft.getInstance().player != null) {
+-                Network.channel.sendToServer(
+-                        Network.ActionMessage.fromActionAndSlot(Action.SORT, findFirstPlayerSlotIndex(screen))
+-                );
+-            }
+-        }));
+-    }
+-
+-    // -----------------------------------------------------------------------
+-    // Texture handling and button rendering are in SortButton.java
+-    // -----------------------------------------------------------------------
+-
+     private static Slot findFirstPlayerSlot(AbstractContainerScreen<?> screen) {
+-        for (Slot slot : screen.getMenu().slots) {
++        for (final Slot slot : screen.getMenu().slots) {
+             if (slot.container instanceof Inventory && slot.getSlotIndex() >= 9) {
+                 return slot;
+             }
+@@ -100,19 +106,13 @@
+         return null;
+     }
+ 
+-    /** 返回玩家背包区第一个 slot 的 menu index（供网络包使用） */
+-    private static int findFirstPlayerSlotIndex(AbstractContainerScreen<?> screen) {
+-        Slot slot = findFirstPlayerSlot(screen);
+-        return slot != null ? slot.index : 0;
+-    }
+-
+-    /** 返回容器（非玩家背包）的第一个 slot 的 menu index */
++    /** First slot that does not belong to the player inventory, or -1 if there is none. */
+     private static int findFirstContainerSlotIndex(AbstractContainerScreen<?> screen) {
+-        for (Slot slot : screen.getMenu().slots) {
++        for (final Slot slot : screen.getMenu().slots) {
+             if (!(slot.container instanceof Inventory)) {
+                 return slot.index;
+             }
+         }
+-        return 0;
++        return -1;
+     }
+-}+}
+--- a/src/main/java/cpw/mods/inventorysorter/client/SortButton.java
++++ b/src/main/java/cpw/mods/inventorysorter/client/SortButton.java
+@@ -1,45 +1,50 @@
+ package cpw.mods.inventorysorter.client;
+ 
+ import com.mojang.blaze3d.systems.RenderSystem;
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import net.minecraft.client.Minecraft;
+-import net.minecraft.client.gui.GuiComponent;
++import net.minecraft.client.gui.GuiGraphics;
+ import net.minecraft.client.gui.components.Button;
+-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+ import net.minecraft.network.chat.Component;
+ import net.minecraft.resources.ResourceLocation;
+-import net.minecraft.sounds.SoundEvents;
+ 
++/**
++ * Small 10x10 icon button used by the inventory sorting screens.
++ *
++ * <p>The texture is cropped from Quark's {@code general_icons.png} (the same
++ * icon Quark's {@code MiniInventoryButton} uses for inventory sorting), so the
++ * button keeps a consistent vanilla/Quark look while still being a regular
++ * {@link Button} (and therefore participates in narration, focus and tooltips
++ * like any other widget).</p>
++ */
+ public class SortButton extends Button {
+-    
+-    private static final ResourceLocation BUTTON_TEXTURE = new ResourceLocation("inventorysorter", "textures/gui/sort_button.png");
+-    
++
++    public static final int SIZE = 10;
++
++    private static final int TEXTURE_WIDTH = SIZE;
++    private static final int TEXTURE_HEIGHT = SIZE * 3;
++
++    /**
++     * Three 10x10 frames stacked vertically: normal, hovered and a spare one
++     * (Quark uses the third row for its "shift" icon variant; we only use the
++     * first two, which match our normal/hovered appearance).
++     */
++    private static final ResourceLocation TEXTURE =
++            new ResourceLocation("inventorysorter", "textures/gui/sort_button.png");
++
+     public SortButton(int x, int y, OnPress onPress) {
+-        super(x, y, 18, 18, Component.translatable("inventorysorter.gui.sort"), onPress, Button.DEFAULT_NARRATION);
++        super(x, y, SIZE, SIZE, Component.translatable("inventorysorter.gui.sort"), onPress, Button.DEFAULT_NARRATION);
+     }
+-    
++
+     @Override
+-    public void renderWidget(PoseStack pPoseStack, int pMouseX, int pMouseY, float pPartialTicks) {
+-        Minecraft mc = Minecraft.getInstance();
+-        if (mc.getAssetManager().hasResource(BUTTON_TEXTURE)) {
+-            // Render with custom texture if available
+-            RenderSystem.setShaderTexture(0, BUTTON_TEXTURE);
+-            this.isHovered = pMouseX >= this.getX() && pMouseY >= this.getY() && pMouseX < this.getX() + this.width && pMouseY < this.getY() + this.height;
+-            int v = this.isHovered ? 18 : 0;
+-            if (this.isMouseDown(pMouseX, pMouseY)) {
+-                v = 36;
+-            }
+-            blit(pPoseStack, this.getX(), this.getY(), 0, v, this.width, this.height, 18, 54);
+-        } else {
+-            // Fallback to default button rendering
+-            super.renderWidget(pPoseStack, pMouseX, pMouseY, pPartialTicks);
+-        }
+-    }
+-    
+-    @Override
+-    public void onPress() {
+-        super.onPress();
+-        // Play click sound
+-        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
++    protected void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
++        RenderSystem.enableBlend();
++        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
++
++        // Only the icon itself is drawn: the background of the parent Button is
++        // intentionally skipped so the button blends into the container screen.
++        int v = this.isHovered() ? SIZE : 0;
++        guiGraphics.blit(TEXTURE, this.getX(), this.getY(), 0.0F, (float) v,
++                SIZE, SIZE, TEXTURE_WIDTH, TEXTURE_HEIGHT);
++
++        RenderSystem.disableBlend();
+     }
+ }
+--- a/src/main/resources/pack.mcmeta
++++ b/src/main/resources/pack.mcmeta
+@@ -1,6 +1,6 @@
+ {
+   "pack": {
+-    "pack_format": 4,
++    "pack_format": 15,
+     "description": "Inventory Sorter (Configurable)"
+   }
+ }

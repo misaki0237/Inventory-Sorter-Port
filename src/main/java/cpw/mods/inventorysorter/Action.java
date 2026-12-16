@@ -23,9 +23,9 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.function.*;
 
-/**
- * Created by cpw on 08/01/16.
- */
+
+
+
 public enum Action
 {
     SORT(SortingHandler.INSTANCE, "key.inventorysorter.sort", GLFW.GLFW_MOUSE_BUTTON_MIDDLE);
@@ -47,7 +47,7 @@ public enum Action
 
     public Network.ActionMessage message(Slot slot)
     {
-        return new Network.ActionMessage(this, slot.index);
+        return new Network.ActionMessage(this, slot.index, 0);
     }
 
     public void execute(ContainerContext context)

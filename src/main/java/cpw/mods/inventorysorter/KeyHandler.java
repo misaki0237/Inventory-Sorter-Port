@@ -31,50 +31,39 @@ import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.eventbus.api.*;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
-import org.apache.logging.log4j.*;
 
-import java.util.AbstractMap;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
-import java.util.function.*;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import java.util.function.BiPredicate;
 
-/**
- * Created by cpw on 08/01/16.
- */
 public class KeyHandler
 {
-    private static KeyHandler keyHandler;
     private final Map<KeyMapping, Action> keyBindingMap;
 
     KeyHandler() {
-        // Custom input mapping for wheel up (-1)
-        InputConstants.Type.MOUSE.getOrCreate(99);
-        // Custom input mapping for wheel down (-1)
-        InputConstants.Type.MOUSE.getOrCreate(101);
-
-        keyBindingMap = Stream.of(Action.values())
-                .map(a -> new AbstractMap.SimpleEntry<>(a, new KeyMapping(a.getKeyBindingName(), KeyConflictContext.GUI,
-                        InputConstants.Type.MOUSE, a.getDefaultKeyCode(), "keygroup.inventorysorter")))
-                .collect(Collectors.toMap(Map.Entry::getValue, Map.Entry::getKey));
+        keyBindingMap = new HashMap<>();
+        for (final Action action : Action.values()) {
+            keyBindingMap.put(new KeyMapping(action.getKeyBindingName(), KeyConflictContext.GUI,
+                    InputConstants.Type.MOUSE, action.getDefaultKeyCode(), "keygroup.inventorysorter"), action);
+        }
 
         FMLJavaModLoadingContext.get().getModEventBus().addListener(this::onKeyMappingEvent);
 
-        var eh = new ScreenEventHandler();
+        final ScreenEventHandler eh = new ScreenEventHandler();
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, eh::onKey);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, eh::onMouse);
     }
 
     static void init() {
-        keyHandler = new KeyHandler();
+        new KeyHandler();
     }
 
     public void onKeyMappingEvent(RegisterKeyMappingsEvent evt) {
         keyBindingMap.keySet().forEach(evt::register);
     }
+
     private class ScreenEventHandler {
         private void onKey(ScreenEvent.KeyPressed.Pre evt) {
             onInputEvent(evt, KeyHandler.this::keyEvaluate);
@@ -84,6 +73,7 @@ public class KeyHandler
             onInputEvent(evt, KeyHandler.this::mouseClickEvaluate);
         }
     }
+
     private boolean keyEvaluate(final KeyMapping kb, final ScreenEvent.KeyPressed.Pre evt) {
         return kb.matches(evt.getKeyCode(), evt.getScanCode());
     }
@@ -93,8 +83,7 @@ public class KeyHandler
     }
 
     private <T extends ScreenEvent> void onInputEvent(T evt, BiPredicate<KeyMapping, T> kbTest) {
-        // Don't sort on spectator
-        MultiPlayerGameMode gameMode = Minecraft.getInstance().gameMode;
+        final MultiPlayerGameMode gameMode = Minecraft.getInstance().gameMode;
         if (gameMode != null && gameMode.getPlayerMode() == GameType.SPECTATOR) {
             return;
         }
@@ -104,27 +93,25 @@ public class KeyHandler
             return;
         }
 
-        Slot slot = guiContainer.getSlotUnderMouse();
+        final Slot slot = guiContainer.getSlotUnderMouse();
         if (!ContainerContext.validSlot(slot)) {
-            InventorySorter.LOGGER.log(Level.DEBUG, "Skipping action handling for blacklisted slot");
             return;
         }
 
-        final Optional<Action> action = keyBindingMap.entrySet().stream().filter(e -> kbTest.test(e.getKey(), evt)).
-                map(Map.Entry::getValue).findFirst();
+        Action triggeredAction = null;
+        for (final Map.Entry<KeyMapping, Action> entry : keyBindingMap.entrySet()) {
+            if (kbTest.test(entry.getKey(), evt)) {
+                triggeredAction = entry.getValue();
+                break;
+            }
+        }
+        if (triggeredAction == null) return;
 
-        if (action.isEmpty()) return;
-
-        final Action triggeredAction = action.get();
-        if (triggeredAction.isActive())
-        {
-            if (guiContainer.getMenu() != null && guiContainer.getMenu().slots != null && guiContainer.getMenu().slots.contains(slot))
-            {
-                InventorySorter.LOGGER.debug("Sending action {} slot {}", triggeredAction, slot.index);
+        if (triggeredAction.isActive()) {
+            if (guiContainer.getMenu() != null && guiContainer.getMenu().slots != null && guiContainer.getMenu().slots.contains(slot)) {
                 Network.channel.sendToServer(triggeredAction.message(slot));
                 evt.setCanceled(true);
             }
         }
-
     }
 }

@@ -4,7 +4,6 @@ import com.google.common.collect.*;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraftforge.items.SlotItemHandler;
-import org.apache.logging.log4j.*;
 
 import java.util.*;
 
@@ -17,7 +16,7 @@ class ContainerContext
     final Slot slot;
     final InventoryHandler.InventoryMapping slotMapping;
     final ServerPlayer player;
-    final ImmutableBiMap<Container, InventoryHandler.InventoryMapping> mapping;
+    final ImmutableBiMap<Object, InventoryHandler.InventoryMapping> mapping;
     private InventoryHandler.InventoryMapping slotTarget;
 
     static final Container PLAYER_HOTBAR = new SimpleContainer(0);
@@ -25,12 +24,12 @@ class ContainerContext
     static final Container PLAYER_OFFHAND = new SimpleContainer(0);
 
     static boolean validSlot(Slot slot) {
-        // Skip slots without an inventory - they're probably dummy slots
+        
         return slot != null && slot.container != null
-                // Skip slots where the inventory has no slots, these are probably dummies too.
-                // Since SlotItemHandler also uses empty fake containers, whitelist that explicitly.
+                
+                
                 && (slot instanceof SlotItemHandler || slot.container.getContainerSize() > 0)
-                // Skip blacklisted slots
+                
                 && !InventorySorter.INSTANCE.isSlotBlacklisted(slot);
     }
 
@@ -38,10 +37,10 @@ class ContainerContext
     {
         this.slot = slot;
         this.player = playerEntity;
-        Map<Container, InventoryHandler.InventoryMapping> mapping = new HashMap<>();
+        Map<Object, InventoryHandler.InventoryMapping> mapping = new HashMap<>();
         final AbstractContainerMenu openContainer = playerEntity.containerMenu;
 
-        // Check if the first slot matches any of the configured types to abort on
+        
         if (!openContainer.slots.isEmpty()) {
             String firstSlotType = openContainer.slots.get(0).getClass().getSimpleName();
             if (Config.ServerConfig.CONFIG.abortOnFirstSlotTypes.get().contains(firstSlotType)) {
@@ -51,71 +50,75 @@ class ContainerContext
             }
         }
 
-        openContainer.slots.stream().filter(ContainerContext::validSlot).forEach(sl->
-        {
-            final InventoryHandler.InventoryMapping inventoryMapping = mapping.computeIfAbsent(sl.container, k -> new InventoryHandler.InventoryMapping(sl.container, openContainer, sl.container, sl));
+        for (final Slot sl : openContainer.slots) {
+            if (!validSlot(sl)) continue;
+            final Object key = sl instanceof SlotItemHandler handler ? handler.getItemHandler() : sl.container;
+            final InventoryHandler.InventoryMapping inventoryMapping = mapping.computeIfAbsent(key, k -> new InventoryHandler.InventoryMapping(k, openContainer, sl.container, sl));
             inventoryMapping.addSlot(sl);
-            if (sl == slot)
-            {
+            if (sl == slot) {
                 slotTarget = inventoryMapping;
             }
-        });
+        }
 
         if (mapping.containsKey(playerEntity.getInventory())) {
             final InventoryHandler.InventoryMapping playerMapping = mapping.remove(playerEntity.getInventory());
             if (slotTarget == playerMapping) slotTarget = null;
-            int mainStart = 9;
-            int mainEnd = 36;
-            int offhandStart = 40;
+            final int mainStart = 9;
+            final int mainEnd = 36;
+            final int offhandStart = 40;
 
-            InventoryHandler.InventoryMapping hotbarMapping = new InventoryHandler.InventoryMapping(PLAYER_HOTBAR, openContainer, playerEntity.getInventory(), openContainer.getSlot(0));
-            InventoryHandler.InventoryMapping mainMapping = new InventoryHandler.InventoryMapping(PLAYER_MAIN, openContainer, playerEntity.getInventory(), openContainer.getSlot(mainStart));
-            InventoryHandler.InventoryMapping offhandMapping = new InventoryHandler.InventoryMapping(PLAYER_OFFHAND, openContainer, playerEntity.getInventory(), openContainer.getSlot(offhandStart));
-            InventoryHandler.InventoryMapping inventoryMapping;
-            for (int i = playerMapping.begin; i<=playerMapping.end; i++)
-            {
-                Slot s = openContainer.getSlot(i);
-                if (s.getSlotIndex() < mainStart && s.container == playerEntity.getInventory())
-                {
-                    hotbarMapping.begin = Math.min(s.index, hotbarMapping.begin);
-                    hotbarMapping.end = Math.max(s.index, hotbarMapping.end);
-                    mapping.put(PLAYER_HOTBAR, hotbarMapping);
-                    inventoryMapping = hotbarMapping;
+            InventoryHandler.InventoryMapping hotbarMapping = null;
+            InventoryHandler.InventoryMapping mainMapping = null;
+            InventoryHandler.InventoryMapping offhandMapping = null;
+
+            
+            
+            
+            
+            for (int i = playerMapping.begin; i <= playerMapping.end; i++) {
+                final Slot s = openContainer.getSlot(i);
+                if (s.container != playerEntity.getInventory()) continue;
+
+                final InventoryHandler.InventoryMapping target;
+                final int slotIndex = s.getSlotIndex();
+                if (slotIndex < mainStart) {
+                    if (hotbarMapping == null) {
+                        hotbarMapping = new InventoryHandler.InventoryMapping(PLAYER_HOTBAR, openContainer, playerEntity.getInventory(), s);
+                        mapping.put(PLAYER_HOTBAR, hotbarMapping);
+                    }
+                    target = hotbarMapping;
+                } else if (slotIndex < mainEnd) {
+                    if (mainMapping == null) {
+                        mainMapping = new InventoryHandler.InventoryMapping(PLAYER_MAIN, openContainer, playerEntity.getInventory(), s);
+                        mapping.put(PLAYER_MAIN, mainMapping);
+                    }
+                    target = mainMapping;
+                } else if (slotIndex >= offhandStart) {
+                    if (offhandMapping == null) {
+                        offhandMapping = new InventoryHandler.InventoryMapping(PLAYER_OFFHAND, openContainer, playerEntity.getInventory(), s);
+                        mapping.put(PLAYER_OFFHAND, offhandMapping);
+                    }
+                    target = offhandMapping;
+                } else {
+                    
+                    if (s == slot) slotTarget = null;
+                    continue;
                 }
-                else if (s.getSlotIndex() < mainEnd && s.container == playerEntity.getInventory())
-                {
-                    mainMapping.begin = Math.min(s.index, mainMapping.begin);
-                    mainMapping.end = Math.max(s.index, mainMapping.end);
-                    mapping.put(PLAYER_MAIN, mainMapping);
-                    inventoryMapping = mainMapping;
-                }
-                else if (s.getSlotIndex() >= offhandStart && s.container == playerEntity.getInventory())
-                {
-                    offhandMapping.begin = Math.min(s.index, offhandMapping.begin);
-                    offhandMapping.end = Math.max(s.index, offhandMapping.end);
-                    mapping.put(PLAYER_OFFHAND, offhandMapping);
-                    inventoryMapping = offhandMapping;
-                }
-                else
-                {
-                    inventoryMapping = null;
-                }
-                if (s == slot)
-                {
-                    slotTarget = inventoryMapping;
-                }
+
+                target.begin = Math.min(s.index, target.begin);
+                target.end = Math.max(s.index, target.end);
+                if (s == slot) slotTarget = target;
             }
         }
-        for (Map.Entry<Container, InventoryHandler.InventoryMapping> map : Sets.newLinkedHashSet(mapping.entrySet()))
-        {
-            if (map.getValue().markForRemoval) {
-                mapping.remove(map.getKey());
-                if (slotTarget == map.getValue()) slotTarget = null;
+        final Iterator<Map.Entry<Object, InventoryHandler.InventoryMapping>> iterator = mapping.entrySet().iterator();
+        while (iterator.hasNext()) {
+            final Map.Entry<Object, InventoryHandler.InventoryMapping> entry = iterator.next();
+            if (entry.getValue().markForRemoval) {
+                iterator.remove();
+                if (slotTarget == entry.getValue()) slotTarget = null;
             }
         }
         this.slotMapping = slotTarget;
         this.mapping = ImmutableBiMap.copyOf(mapping);
-        InventorySorter.LOGGER.log(Level.DEBUG, "Slot mapping {}", ()->this.mapping);
-        InventorySorter.LOGGER.log(Level.DEBUG, "Action slot {}", ()->this.slotMapping);
     }
 }

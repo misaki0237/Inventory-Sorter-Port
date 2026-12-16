@@ -35,9 +35,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 
-/**
- * @author cpw
- */
+
+
+
 public enum InventoryHandler
 {
     INSTANCE;
@@ -68,6 +68,8 @@ public enum InventoryHandler
 
     public static class ItemStackComparator implements Comparator<ItemStackHolder>
     {
+        private List<CreativeModeTab> tabs;
+
         @Override
         public int compare(ItemStackHolder holder1, ItemStackHolder holder2)
         {
@@ -87,7 +89,10 @@ public enum InventoryHandler
                     Item item1 = stack1.getItem();
                     Item item2 = stack2.getItem();
 
-                    for (CreativeModeTab tab : CreativeModeTabs.allTabs()) {
+                    if (tabs == null) {
+                        tabs = CreativeModeTabs.allTabs();
+                    }
+                    for (CreativeModeTab tab : tabs) {
                         boolean isItem1Found = tab.contains(item1.getDefaultInstance());
                         boolean isItem2Found = tab.contains(item2.getDefaultInstance());
 
@@ -130,14 +135,14 @@ public enum InventoryHandler
     {
         int begin = Integer.MAX_VALUE;
         int end = 0;
-        final Container inv;
+        final Object inv;
         final Container proxy;
         final AbstractContainerMenu container;
         final Slot slot;
         boolean markForRemoval;
         boolean markAsHeterogeneous;
 
-        InventoryMapping(Container inv, AbstractContainerMenu container, Container proxy, Slot slot)
+        InventoryMapping(Object inv, AbstractContainerMenu container, Container proxy, Slot slot)
         {
             this.inv = inv;
             this.container = container;

@@ -48,13 +48,12 @@ import org.apache.logging.log4j.Logger;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * Created by cpw on 08/01/16.
- */
+
+
+
 
 @Mod("inventorysorter")
 public class InventorySorter
@@ -64,7 +63,6 @@ public class InventorySorter
 
     static final Logger LOGGER = LogManager.getLogger();
     ResourceLocation lastContainerType;
-    boolean debugLog;
 
     private final Set<String> slotblacklist = new HashSet<>();
     private final Set<String> containerblacklist = new HashSet<>();
@@ -88,7 +86,7 @@ public class InventorySorter
     }
     
     public static void initClient() {
-        // Client-only initialization
+        
     }
 
     private void handleimc(final InterModProcessEvent evt)
@@ -97,27 +95,23 @@ public class InventorySorter
         imc.forEach(this::handleIMCMessage);
     }
 
-    /**
-     * Supply an IMC of `slotblacklist` as {@link String} to add to the slot blacklist. This uses the complete class path.
-     * For example `net.minecraft.world.inventory.Slot`
-     * <p>
-     * Supply an IMC of `containerblacklist as {@link String} to add to the container blacklist. This uses
-     * the container / menu type, for example: `minecraft:generic_3x3`
-     */
+    
+
+
+
+
+
+
     private void handleIMCMessage(final InterModComms.IMCMessage msg) {
         if ("slotblacklist".equals(msg.method())) {
             Object message = msg.messageSupplier().get();
-            if (message instanceof final String blackListTarget && imcSlotBlacklist.add(blackListTarget)) {
-                debugLog("SlotBlacklist added {}", () -> new String[]{blackListTarget});
-            } else {
+            if (!(message instanceof String blackListTarget) || !imcSlotBlacklist.add(blackListTarget)) {
                 LOGGER.warn("Rejected slotblacklist due to bad messageSupplier type. Please supply a [String]");
             }
         }
         if ("containerblacklist".equals(msg.method())) {
             Object message = msg.messageSupplier().get();
-            if (message instanceof final String blackListTarget && imcContainerBlacklist.add(blackListTarget)) {
-                debugLog("ContainerBlacklist added {}", () -> new String[]{blackListTarget});
-            } else {
+            if (!(message instanceof String blackListTarget) || !imcContainerBlacklist.add(blackListTarget)) {
                 LOGGER.warn("Rejected containerblacklist due to bad messageSupplier type. Please supply a [ResourceLocation]");
             }
         }
@@ -133,11 +127,11 @@ public class InventorySorter
     }
 
     private void updateBlacklists() {
-        // Clear all entries
+        
         this.slotblacklist.clear();
         this.containerblacklist.clear();
 
-        // Merge in the config values and the imc values
+        
         this.slotblacklist.addAll(Config.ServerConfig.CONFIG.slotBlacklist.get());
         this.containerblacklist.addAll(Config.ServerConfig.CONFIG.containerBlacklist.get());
         this.slotblacklist.addAll(imcSlotBlacklist);
@@ -159,15 +153,9 @@ public class InventorySorter
         return containerblacklist.contains(container.toString()) || Config.ServerConfig.CONFIG.containerBlacklist.get().contains(container.toString());
     }
     void onConfigLoad(ModConfigEvent configEvent) {
-        if (configEvent.getConfig().getConfigData() == null) return; // Bug in forge means that we might get called back on server exit
+        if (configEvent.getConfig().getConfigData() == null) return; 
         if (configEvent.getConfig().getSpec() == Config.ServerConfig.SPEC) {
             updateConfig();
-        }
-    }
-
-    final void debugLog(String message, Supplier<String[]> args) {
-        if (debugLog) {
-            LOGGER.error(message, (Object[]) args.get());
         }
     }
 
